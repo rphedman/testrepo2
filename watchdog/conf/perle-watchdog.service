@@ -1,0 +1,13 @@
+# PSL Watchdog runs independently of reqhandlerd
+# partly so that it will be in its own cgroup.
+[Unit]
+Description=Perle-watchdog
+After=vyos-router.service
+
+[Service]
+Type=simple
+StandardOutput=journal
+ExecStart=/usr/sbin/watchdog
+
+[Install]
+WantedBy=multi-user.target

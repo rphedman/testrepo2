@@ -1,0 +1,106 @@
+#!/bin/sh
+#
+# Build a .deb for psl-progs
+#
+test $# != 4 && {
+    echo Usage: $0 PKG VERS ARCH FS >&2
+    exit 1
+}
+
+PKG="$1"    # Base package name
+VERS="$2"   # Version
+ARCH="$3"   # Architecture
+FS="$4"     # rootfs-like directory with binaries and data
+
+# Final .deb package name
+DEBPKG=${PKG}_${VERS}_${ARCH}.deb
+
+echo "=== $0: Building debian package $DEBPKG"
+
+rm -rf $PKG
+mkdir -p $PKG/DEBIAN
+
+# The control file
+cat > $PKG/DEBIAN/control <<%
+Package: $PKG
+Version: $VERS
+Priority: optional
+Architecture: $ARCH
+Section: utils
+Maintainer: Perle Systems <psleng@perle.com>
+Depends: libc6 (>= 2.34)
+Homepage: https://perle.com/
+Description: Perle Systems utilities
+ Various PSL utilities.
+%
+
+# The binaries and data
+cp -pr $FS/* $PKG
+
+# Config files
+(cd $FS; find ./etc -type f | sed 's/.//') > $PKG/DEBIAN/conffiles
+
+# Postinst actions during install
+DST=$PKG/DEBIAN/postinst
+cat > $DST <<'%'
+#!/bin/sh
+#. /usr/share/debconf/confmodule
+if [ "$1" = "configure" ]; then
+    # Watchdog: update alternatives and service
+    WDS=perle-watchdog.service
+    update-alternatives --quiet --install /usr/sbin/watchdog watchdog /usr/sbin/watchdog.psl 100
+    systemctl enable $WDS
+    systemctl start $WDS
+fi
+%
+chmod +x $DST
+
+# Prerm actions during uninstall
+DST=$PKG/DEBIAN/prerm
+cat > $DST <<'%'
+#!/bin/sh
+#. /usr/share/debconf/confmodule
+if [ "$1" = "remove" ]; then
+    # Watchdog: update alternatives and service
+    WDS=perle-watchdog.service
+    # We do NOT stop the watchdog since that can trigger a system reboot
+    #systemctl stop $WDS
+    systemctl disable $WDS
+    update-alternatives --remove watchdog /usr/sbin/watchdog.psl
+fi
+%
+chmod +x $DST
+
+
+# Changelog
+CHANGELOG=$PKG/usr/share/doc/$PKG/changelog.gz
+mkdir -p $(dirname $CHANGELOG)
+gzip -9 > $CHANGELOG <<% 
+$PKG ($VERS) unstable; urgency=medium
+
+  * First release
+
+ -- psleng@perle.com  $(date)
+
+# End of changelog
+%
+
+# Copyright
+COPYRIGHT=$PKG/usr/share/doc/$PKG/copyright
+echo See the file /usr/share/common-licenses/GPL for more information. > $COPYRIGHT
+
+# The md5sums
+(cd $PKG; find . -type f | grep -v /DEBIAN | xargs md5sum) > $PKG/DEBIAN/md5sums
+
+# Build $PKG.deb
+fakeroot dpkg-deb --build $PKG
+
+mv -f $PKG.deb ../$DEBPKG
+ls -l $(realpath ../$DEBPKG)
+if [ $LOGNAME != vyos_bld ]; then
+    # Developer build, so validate the .deb
+    lintian ../$DEBPKG
+fi
+
+rm -rf $PKG
+echo === $0 COMPLETE
